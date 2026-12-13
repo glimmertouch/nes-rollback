@@ -1,0 +1,36 @@
+{
+  // ---- clangd（WSL 原生 /usr/bin/clangd，基于 build/compile_commands.json）----
+  "clangd.path": "/usr/bin/clangd",
+  "clangd.arguments": [
+    "--compile-commands-dir=${workspaceFolder}/build",
+    "--background-index",
+    "--clang-tidy",
+    "--query-driver=/usr/bin/g++",
+    "--header-insertion=never",
+    "--completion-style=detailed"
+  ],
+  "clangd.onConfigChanged": "restart",
+
+  // 避免 cpptools 与 clangd 双引擎冲突；调试仍保留 cpptools
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "C_Cpp.autocomplete": "disabled",
+  "C_Cpp.errorSquiggles": "disabled",
+
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.configureSettings": {
+    "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+  },
+
+  // 侧边栏与搜索默认折叠上游模拟器大仓库，聚焦自己的代码
+  "files.exclude": {
+    "third_party/_upstream": true,
+    "build": false
+  },
+  "search.exclude": {
+    "third_party/_upstream": true,
+    "build": true
+  },
+  "[cpp]": {
+    "editor.suggest.insertMode": "replace"
+  }
+}

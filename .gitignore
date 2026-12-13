@@ -1,0 +1,11 @@
+build/
+dist/
+compile_commands.json
+third_party/_upstream/
+*.ppm
+*.o
+*.exe
+.DS_Store
+# 仅跟踪自动生成的最小测试 ROM，避免误提交商业卡带
+assets/roms/*.nes
+!assets/roms/test.nes

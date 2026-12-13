@@ -1,0 +1,23 @@
+# clangd 工作区配置（WSL Linux 原生 CMake + compile_commands.json）
+CompileFlags:
+  CompilationDatabase: build
+  Compiler: /usr/bin/g++
+
+Diagnostics:
+  ClangTidy:
+    Add:
+      - bugprone-*
+      - performance-*
+      - modernize-*
+    Remove:
+      - modernize-use-trailing-return-type
+      - modernize-use-nodiscard
+
+---
+# 完全跳过上游 C 模拟器源码树与第三方头文件，避免 clangd 索引噪音
+If:
+  PathMatch: third_party/.*
+Index:
+  Background: Skip
+Diagnostics:
+  Suppress: "*"
