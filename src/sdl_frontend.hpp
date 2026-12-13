@@ -7,6 +7,7 @@
 #include <string>
 
 // 纯 SDL2 窗口、键盘与推模式音频封装（零 libretro 依赖）。
+// Lesson 02 扩展：增加 rewind 快捷键（R）与倒带时清空残余音频的 clear_audio()。
 class SdlFrontend {
 public:
     struct Config {
@@ -17,7 +18,7 @@ public:
         double audio_sample_rate = 44100.0;
     };
 
-    // 与平台无关的手柄按钮快照，由调用方映射到核心位图
+    // 与平台无关的手柄按钮 + 模拟器快捷键快照
     struct PadState {
         bool up = false;
         bool down = false;
@@ -27,6 +28,7 @@ public:
         bool a = false;
         bool select = false;
         bool start = false;
+        bool rewind = false; // 按住 R 键触发逐帧时光倒流
     };
 
     explicit SdlFrontend(const Config& cfg);
@@ -46,13 +48,17 @@ public:
     // 通过 SDL_QueueAudio 推送立体声 S16 PCM 采样（带预缓冲与上限保护）
     void queue_audio(std::span<const int16_t> samples);
 
-    // 查询当前音频队列水位，供主循环做微调同步，防止声卡与系统时钟漂移
+    // 倒带开始时立刻清空声卡队列里残余的声音，避免留尾音
+    void clear_audio();
+
+    // 更新窗口标题（用于实时展示当前帧号 / 倒带状态）
+    void set_title(const std::string& title);
+
     bool has_audio() const noexcept { return audio_dev_ != 0; }
     uint32_t queued_audio_bytes() const noexcept;
     uint32_t target_audio_bytes() const noexcept { return target_audio_bytes_; }
 
 private:
-    // 声明在最前面：最先构造、最后析构（保证在 Window/Renderer/Texture/Audio 全部释放后才 SDL_Quit）
     struct SdlGuard {
         explicit SdlGuard(uint32_t flags);
         ~SdlGuard();

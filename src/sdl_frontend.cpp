@@ -16,7 +16,6 @@ SdlFrontend::SdlGuard::~SdlGuard() {
 
 SdlFrontend::SdlFrontend(const Config& cfg)
     : sdl_guard_(SDL_INIT_VIDEO | (cfg.audio_sample_rate > 0.0 ? SDL_INIT_AUDIO : 0u)) {
-    // 像素游戏关闭插值模糊，保持清晰锐利像素边缘
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     const int win_w = static_cast<int>(cfg.width) * cfg.scale;
@@ -31,7 +30,6 @@ SdlFrontend::SdlFrontend(const Config& cfg)
         throw std::runtime_error(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
     }
 
-    // 优先硬件加速；若 WSLg 环境不可用则回退软件渲染
     renderer_.reset(SDL_CreateRenderer(window_.get(), -1, SDL_RENDERER_ACCELERATED));
     if (!renderer_) {
         renderer_.reset(SDL_CreateRenderer(window_.get(), -1, SDL_RENDERER_SOFTWARE));
@@ -42,7 +40,6 @@ SdlFrontend::SdlFrontend(const Config& cfg)
 
     ensure_texture(cfg.width, cfg.height);
 
-    // 打开推模式音频设备（若 WSL 声卡不可用，仅打印告警并静音继续运行）
     if (cfg.audio_sample_rate > 0.0) {
         audio_sample_rate_ = cfg.audio_sample_rate;
         open_audio(audio_sample_rate_);
@@ -51,7 +48,6 @@ SdlFrontend::SdlFrontend(const Config& cfg)
 
 SdlFrontend::~SdlFrontend() {
     close_audio();
-    // 成员按声明逆序自动销毁：texture_ -> renderer_ -> window_ -> sdl_guard_ (SDL_Quit)
 }
 
 void SdlFrontend::open_audio(double sample_rate) {
@@ -62,7 +58,6 @@ void SdlFrontend::open_audio(double sample_rate) {
     want.freq = static_cast<int>(std::lround(sample_rate));
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    // 1024 采样（~21ms）+ ~50ms 目标水位，兼顾按键音效低延迟与 WSLg 防欠载
     want.samples = 1024;
     want.callback = nullptr;
 
@@ -135,6 +130,7 @@ bool SdlFrontend::poll_input(PadState& p1_out) {
     p1_out.a      = (keys[SDL_SCANCODE_K] != 0);
     p1_out.select = (keys[SDL_SCANCODE_TAB] != 0);
     p1_out.start  = (keys[SDL_SCANCODE_RETURN] != 0);
+    p1_out.rewind = (keys[SDL_SCANCODE_R] != 0);
     return true;
 }
 
@@ -156,12 +152,12 @@ void SdlFrontend::queue_audio(std::span<const int16_t> samples) {
     }
     const uint32_t queued = SDL_GetQueuedAudioSize(audio_dev_);
 
-    // 看门狗：若开播后连续 ~20 帧（~330ms）队列一字节都没被消费，说明 WSLg PulseAudio 流卡死，自动重开恢复
+    // 看门狗：仅在开播后连续 90 帧（~1.5s）彻底 0 字节消费时才重开，避免对 WSLg 短抖动误触发造成画面卡顿
     if (audio_started_) {
         if (queued >= last_queued_after_push_ && last_queued_after_push_ > 0) {
             ++stall_frames_;
-            if (stall_frames_ >= 20) {
-                std::cerr << "[WARN] Audio stream stalled (0 bytes drained for 20 frames); reopening device...\n";
+            if (stall_frames_ >= 90) {
+                std::cerr << "[WARN] Audio stream stalled (>1.5s); reopening device...\n";
                 open_audio(audio_sample_rate_);
                 if (audio_dev_ == 0) {
                     return;
@@ -173,7 +169,6 @@ void SdlFrontend::queue_audio(std::span<const int16_t> samples) {
     }
 
     if (SDL_GetQueuedAudioSize(audio_dev_) > max_queued_audio_bytes_) {
-        // 极端卡顿（如长时间拖动窗口）导致音频堆积超上限时清掉旧积压，重新对齐
         SDL_ClearQueuedAudio(audio_dev_);
     }
     SDL_QueueAudio(audio_dev_,
@@ -184,6 +179,23 @@ void SdlFrontend::queue_audio(std::span<const int16_t> samples) {
     if (!audio_started_ && last_queued_after_push_ >= target_audio_bytes_) {
         SDL_PauseAudioDevice(audio_dev_, 0);
         audio_started_ = true;
+    }
+}
+
+void SdlFrontend::clear_audio() {
+    if (audio_dev_ != 0) {
+        // 倒带期间暂停声卡设备并清队列，避免空转欠载；松开 R 后由 queue_audio 重新预缓冲再开播
+        SDL_PauseAudioDevice(audio_dev_, 1);
+        SDL_ClearQueuedAudio(audio_dev_);
+        audio_started_ = false;
+        last_queued_after_push_ = 0;
+        stall_frames_ = 0;
+    }
+}
+
+void SdlFrontend::set_title(const std::string& title) {
+    if (window_) {
+        SDL_SetWindowTitle(window_.get(), title.c_str());
     }
 }
 

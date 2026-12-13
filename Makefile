@@ -15,7 +15,7 @@ HDRS      := $(wildcard src/*.hpp)
 BUILD_DIR := build
 TARGET    := $(BUILD_DIR)/nes_rollback
 
-.PHONY: all clean compile_commands run
+.PHONY: all clean compile_commands run test
 
 all: $(TARGET) compile_commands
 
@@ -31,6 +31,9 @@ compile_commands: | $(BUILD_DIR)
 
 run: $(TARGET)
 	./$(TARGET)
+
+test: $(TARGET)
+	./$(TARGET) --self-test
 
 clean:
 	rm -rf $(BUILD_DIR)
