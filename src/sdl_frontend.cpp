@@ -15,7 +15,8 @@ SdlFrontend::SdlGuard::~SdlGuard() {
 }
 
 SdlFrontend::SdlFrontend(const Config& cfg)
-    : sdl_guard_(SDL_INIT_VIDEO | (cfg.audio_sample_rate > 0.0 ? SDL_INIT_AUDIO : 0u)) {
+    : sdl_guard_(SDL_INIT_VIDEO | (cfg.audio_sample_rate > 0.0 ? SDL_INIT_AUDIO : 0u)),
+      key_mode_(cfg.key_mode) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
 
     const int win_w = static_cast<int>(cfg.width) * cfg.scale;
@@ -110,7 +111,7 @@ void SdlFrontend::ensure_texture(unsigned width, unsigned height) {
     tex_h_ = height;
 }
 
-bool SdlFrontend::poll_input(PadState& p1_out) {
+bool SdlFrontend::poll_input(InputFrame& out) {
     SDL_Event ev{};
     while (SDL_PollEvent(&ev) != 0) {
         if (ev.type == SDL_QUIT) {
@@ -122,15 +123,39 @@ bool SdlFrontend::poll_input(PadState& p1_out) {
     }
 
     const Uint8* keys = SDL_GetKeyboardState(nullptr);
-    p1_out.up     = (keys[SDL_SCANCODE_W] != 0) || (keys[SDL_SCANCODE_UP] != 0);
-    p1_out.down   = (keys[SDL_SCANCODE_S] != 0) || (keys[SDL_SCANCODE_DOWN] != 0);
-    p1_out.left   = (keys[SDL_SCANCODE_A] != 0) || (keys[SDL_SCANCODE_LEFT] != 0);
-    p1_out.right  = (keys[SDL_SCANCODE_D] != 0) || (keys[SDL_SCANCODE_RIGHT] != 0);
-    p1_out.b      = (keys[SDL_SCANCODE_J] != 0);
-    p1_out.a      = (keys[SDL_SCANCODE_K] != 0);
-    p1_out.select = (keys[SDL_SCANCODE_TAB] != 0);
-    p1_out.start  = (keys[SDL_SCANCODE_RETURN] != 0);
-    p1_out.rewind = (keys[SDL_SCANCODE_R] != 0);
+    out = InputFrame{};
+    if (key_mode_ == KeyMode::kSolo) {
+        // 单人 / 联机模式：WASD 与方向键均可控制本端手柄
+        out.p1.up     = (keys[SDL_SCANCODE_W] != 0) || (keys[SDL_SCANCODE_UP] != 0);
+        out.p1.down   = (keys[SDL_SCANCODE_S] != 0) || (keys[SDL_SCANCODE_DOWN] != 0);
+        out.p1.left   = (keys[SDL_SCANCODE_A] != 0) || (keys[SDL_SCANCODE_LEFT] != 0);
+        out.p1.right  = (keys[SDL_SCANCODE_D] != 0) || (keys[SDL_SCANCODE_RIGHT] != 0);
+        out.p1.b      = (keys[SDL_SCANCODE_J] != 0);
+        out.p1.a      = (keys[SDL_SCANCODE_K] != 0);
+        out.p1.select = (keys[SDL_SCANCODE_TAB] != 0);
+        out.p1.start  = (keys[SDL_SCANCODE_RETURN] != 0);
+    } else {
+        // 同机双人模式：1P 用 WASD+JK，2P 用 方向键+NM
+        out.p1.up     = (keys[SDL_SCANCODE_W] != 0);
+        out.p1.down   = (keys[SDL_SCANCODE_S] != 0);
+        out.p1.left   = (keys[SDL_SCANCODE_A] != 0);
+        out.p1.right  = (keys[SDL_SCANCODE_D] != 0);
+        out.p1.b      = (keys[SDL_SCANCODE_J] != 0);
+        out.p1.a      = (keys[SDL_SCANCODE_K] != 0);
+        out.p1.select = (keys[SDL_SCANCODE_TAB] != 0);
+        out.p1.start  = (keys[SDL_SCANCODE_RETURN] != 0);
+
+        out.p2.up     = (keys[SDL_SCANCODE_UP] != 0);
+        out.p2.down   = (keys[SDL_SCANCODE_DOWN] != 0);
+        out.p2.left   = (keys[SDL_SCANCODE_LEFT] != 0);
+        out.p2.right  = (keys[SDL_SCANCODE_RIGHT] != 0);
+        out.p2.b      = (keys[SDL_SCANCODE_N] != 0) || (keys[SDL_SCANCODE_KP_1] != 0);
+        out.p2.a      = (keys[SDL_SCANCODE_M] != 0) || (keys[SDL_SCANCODE_KP_2] != 0);
+        out.p2.select = (keys[SDL_SCANCODE_RSHIFT] != 0);
+        out.p2.start  = (keys[SDL_SCANCODE_SPACE] != 0) || (keys[SDL_SCANCODE_KP_ENTER] != 0);
+    }
+
+    out.rewind = (keys[SDL_SCANCODE_R] != 0);
     return true;
 }
 

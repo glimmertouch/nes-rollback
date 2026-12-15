@@ -8,8 +8,8 @@
 | `lesson-00` | Hello Libretro | `dlopen` 挂载 `.so`、5 回调插槽、13.4 KB 快照与 100 帧回滚确定性验证 |
 | `lesson-01` | SDL2 可玩前端 | `LibretroCore` + `SdlFrontend` 平级组合、XRGB8888 渲染、键盘与音频 |
 | `lesson-02` | 零堆分配环形快照池 | 64B 对齐 `StateRingBuffer`、FNV-1a 状态指纹、按住 `R` 键 60 FPS 时光倒流 |
-| `lesson-03` | UDP 锁步联机（进行中） | Linux `epoll` 非阻塞 UDP 匹配/中继服务端、双端帧同步与弱网对比 |
-| `lesson-04` | GGPO 风格回滚引擎（规划中） | 预测 + 快照回溯 + 静默重演 + 网络仿真压测 |
+| `lesson-03` | UDP 锁步联机 | Linux `epoll` 非阻塞 UDP 匹配/中继服务端、8 帧冗余抗丢包、三模式客户端与时延基线 |
+| `lesson-04` | GGPO 预测回滚引擎（进行中） | 输入预测 + 快照回溯 + 静默快进重演 + 锁步 vs 回滚弱网对比 |
 
 ## 常用命令
 ```bash
