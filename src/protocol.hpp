@@ -9,7 +9,7 @@
 // Lesson 03 共享 UDP 线协议（显式小端编码，零结构体对齐 UB，零第三方依赖）
 namespace net {
 
-constexpr size_t kMaxRedundantInputs = 8; // 每个 INPUT 包最多捎带最近 8 帧（仅 8 字节）
+constexpr size_t kMaxRedundantInputs = 16; // 每个 INPUT 包最多捎带最近 16 帧（仅 16 字节，覆盖 12 帧回滚 + 连续丢包）
 constexpr size_t kMaxPacketBytes = 64;
 
 enum class MsgType : uint8_t {

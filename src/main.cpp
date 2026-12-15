@@ -1,12 +1,13 @@
-// Lesson 03: 三模式红白机客户端（solo 单人 / local2p 同机双人 / net 双端 UDP 严格锁步）
+// Lesson 04: 完整红白机联机引擎（solo 单人 / local2p 同机双人 / net 锁步与 GGPO 预测回滚）
 // 用法示例：
-//   ./build/nes_rollback --game mario                             # 单人模式（默认，含 R 键倒带）
-//   ./build/nes_rollback --game tank --mode local2p               # 同机双人模式（含 R 键倒带）
-//   ./build/nes_rollback --game tank --server 127.0.0.1:9000 --room 1001 --delay-frames 2
-//   ./build/nes_rollback --self-test --game tank                  # 单机环形池自测
+//   ./build/nes_rollback --game mario                                                # 单人 + R 键倒带
+//   ./build/nes_rollback --game tank --mode local2p                                  # 同机双人 + R 键倒带
+//   ./build/nes_rollback --game tank --server 127.0.0.1:9000 --room 1001 --sync rollback --delay-frames 2
+//   ./build/nes_rollback --game tank --server 127.0.0.1:9000 --room 1001 --sync lockstep --delay-frames 2
 
 #include "libretro_core.hpp"
 #include "lockstep_session.hpp"
+#include "rollback_session.hpp"
 #include "sdl_frontend.hpp"
 #include "state_ring_buffer.hpp"
 
@@ -41,21 +42,28 @@ constexpr uint32_t kHashCheckInterval = 60;
 enum class AppMode {
     kSolo,
     kLocal2P,
-    kNetLockstep,
+    kNetplay,
+};
+
+enum class SyncMode {
+    kRollback,
+    kLockstep,
 };
 
 struct CliOptions {
     AppMode mode = AppMode::kSolo;
+    SyncMode sync = SyncMode::kRollback;
     std::string rom_path = NES_PLAY_ROM_PATH;
     std::string core_path = NES_DEFAULT_CORE_PATH;
     std::string server_ip = "127.0.0.1";
     uint16_t server_port = 9000;
     uint32_t room_id = 1001;
     uint32_t delay_frames = 2;
+    uint32_t max_rollback = 12;
     uint32_t headless_frames = 0; // >0 时以无窗口脚本输入模式运行联机压测
     bool self_test = false;
     bool enable_audio = false; // WSLg 声卡易抖动，默认静音，传 --audio 按需开启
-    bool debug_log = false;    // --debug：联机时每秒输出一行 FPS / 卡帧 / 哈希状态
+    bool debug_log = false;    // --debug：联机时每秒输出一行 FPS / 卡帧 / 回滚 / 哈希状态
 };
 
 uint64_t steady_now_ms() noexcept {
@@ -589,14 +597,343 @@ int run_netplay_gui(LibretroCore& core, const CliOptions& opt) {
     return 0;
 }
 
+// ---- Lesson 04: GGPO 预测回滚辅助（由外层组合 core + ring + RollbackSession） ----
+
+uint16_t scripted_bot_input(uint8_t slot, uint32_t current_frame) noexcept {
+    uint16_t mask = 0;
+    if (slot == 0) {
+        if (current_frame == 40) mask = LibretroCore::kBtnSelect;
+        else if (current_frame == 60) mask = LibretroCore::kBtnStart;
+        else if (current_frame > 90 && (current_frame % 4 == 0)) {
+            mask = LibretroCore::kBtnUp | LibretroCore::kBtnA;
+        }
+    } else if (current_frame > 90) {
+        const uint32_t bucket = current_frame / 40;
+        const uint32_t h = (bucket * 2654435761u) >> 29;
+        if (h <= 3) {
+            mask = LibretroCore::kBtnUp;
+            if (current_frame % 12 == 0) {
+                mask |= LibretroCore::kBtnB;
+            }
+        } else if (h <= 5) {
+            mask = LibretroCore::kBtnRight;
+        } else {
+            mask = LibretroCore::kBtnLeft;
+        }
+    }
+    return mask;
+}
+
+void save_frame_snapshot(StateRingBuffer& ring,
+                         LibretroCore& core,
+                         uint32_t frame_id,
+                         uint16_t p1_mask,
+                         uint16_t p2_mask) {
+    auto write_buf = ring.acquire_write_slot(frame_id);
+    if (core.save_state(write_buf)) {
+        ring.commit_write(frame_id, {.p1 = p1_mask, .p2 = p2_mask});
+    }
+}
+
+void perform_pending_rollback(RollbackSession& session,
+                              StateRingBuffer& ring,
+                              LibretroCore& core,
+                              uint32_t current_frame) {
+    const auto rb_frame = session.consume_rollback_target(current_frame);
+    if (!rb_frame) {
+        return;
+    }
+    const auto snap = ring.get(*rb_frame);
+    if (!snap || !core.load_state(snap->state)) {
+        std::cerr << "[ERROR] Rollback load_state failed at frame " << *rb_frame << "\n";
+        return;
+    }
+    // 静默快进重演 rb_frame .. current_frame - 1（不渲染、不播音），并逐帧覆盖写回新快照
+    for (uint32_t f = *rb_frame; f < current_frame; ++f) {
+        const auto pair = session.inputs_for_replay(f);
+        save_frame_snapshot(ring, core, f, pair.p1_mask, pair.p2_mask);
+        core.step(pair.p1_mask, pair.p2_mask);
+    }
+}
+
+void flush_confirmed_hashes(RollbackSession& session,
+                            const StateRingBuffer& ring,
+                            uint32_t current_frame) {
+    while (const auto hash_frame = session.pop_confirmed_hash_frame(current_frame)) {
+        if (const auto slot = ring.get(*hash_frame)) {
+            session.report_state_hash(*hash_frame, slot->hash);
+        }
+    }
+}
+
+double compute_hit_rate_pct(const RollbackSession::Stats& st) noexcept {
+    if (st.predictions_checked == 0) {
+        return 100.0;
+    }
+    const uint64_t hits = st.predictions_checked - st.mispredictions;
+    return (100.0 * static_cast<double>(hits)) / static_cast<double>(st.predictions_checked);
+}
+
+class RollbackTitleHud {
+public:
+    void update(SdlFrontend& frontend, const RollbackSession& session, uint32_t frame_id) {
+        if (ticks_ % kRefreshInterval != 0) {
+            ++ticks_;
+            return;
+        }
+        ++ticks_;
+
+        std::ostringstream oss;
+        if (!session.is_started()) {
+            oss << "NES [ROLLBACK] Room " << session.room_id()
+                << (session.is_waiting() ? " | Waiting for opponent..." : " | Connecting...");
+        } else {
+            const auto st = session.stats();
+            oss << "NES [RB P" << (session.local_slot() + 1)
+                << " | D=" << session.input_delay() << "] F=" << frame_id
+                << " | RB=" << st.rollbacks
+                << " Hit=" << std::fixed << std::setprecision(1) << compute_hit_rate_pct(st) << "%"
+                << " | " << (st.desync_count == 0 ? "Sync OK" : "DESYNC!");
+        }
+        frontend.set_title(oss.str());
+    }
+
+private:
+    static constexpr uint64_t kRefreshInterval = 15;
+    uint64_t ticks_ = 0;
+};
+
+int run_rollback_headless(LibretroCore& core, const CliOptions& opt) {
+    const auto av = core.av_info();
+    StateRingBuffer ring({.capacity = kHistoryFrames, .state_size = core.serialize_size()});
+    RollbackSession session({
+        .server_ip = opt.server_ip,
+        .server_port = opt.server_port,
+        .room_id = opt.room_id,
+        .client_id = 0,
+        .input_delay = opt.delay_frames,
+        .max_rollback = opt.max_rollback,
+    });
+    FramePacer pacer(av.fps);
+
+    const uint64_t wait_start_ms = steady_now_ms();
+    while (!session.is_started()) {
+        const uint64_t now = steady_now_ms();
+        session.poll_network(now);
+        if (now - wait_start_ms > 10'000) {
+            std::cerr << "[FAIL] Rollback handshake timeout\n";
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    pacer.reset();
+    const uint64_t play_start_ms = steady_now_ms();
+    uint64_t last_progress_ms = play_start_ms;
+    uint32_t current_frame = 0;
+
+    while (current_frame < opt.headless_frames) {
+        const uint64_t now = steady_now_ms();
+        session.poll_network(now);
+        perform_pending_rollback(session, ring, core, current_frame);
+        flush_confirmed_hashes(session, ring, current_frame);
+
+        const uint16_t mask = scripted_bot_input(session.local_slot(), current_frame);
+        session.submit_local_input(current_frame, mask, now);
+
+        const auto pair = session.try_acquire_frame(current_frame, now);
+        if (!pair) {
+            if (now - last_progress_ms > 10'000) {
+                std::cerr << "[FAIL] Rollback stalled >10s at frame " << current_frame << "\n";
+                return 1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+
+        last_progress_ms = now;
+        save_frame_snapshot(ring, core, current_frame, pair->p1_mask, pair->p2_mask);
+        core.step(pair->p1_mask, pair->p2_mask);
+        ++current_frame;
+        pacer.wait_next_frame({});
+    }
+    const uint64_t play_end_ms = steady_now_ms();
+
+    // 收尾同步：等待在途包到达并完成最后几帧回滚修正，验证双端最终状态逐字节一致
+    const uint64_t drain_start = steady_now_ms();
+    while (steady_now_ms() - drain_start < 600) {
+        const uint64_t now = steady_now_ms();
+        session.poll_network(now);
+        perform_pending_rollback(session, ring, core, current_frame);
+        flush_confirmed_hashes(session, ring, current_frame);
+        if (session.confirmed_frame() >= static_cast<int64_t>(opt.headless_frames) - 1 &&
+            steady_now_ms() - drain_start >= 120) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    std::vector<uint8_t> final_buf(core.serialize_size());
+    uint32_t final_hash = 0;
+    if (core.save_state(final_buf)) {
+        final_hash = StateRingBuffer::fnv1a_32(final_buf);
+    }
+
+    const double elapsed_sec =
+        std::max(0.001, static_cast<double>(play_end_ms - play_start_ms) / 1000.0);
+    const auto st = session.stats();
+    std::cout << "[headless P" << (session.local_slot() + 1) << "] frames=" << current_frame
+              << " delay=" << opt.delay_frames
+              << " eff_fps=" << std::fixed << std::setprecision(1) << (current_frame / elapsed_sec)
+              << " stalls=" << st.stall_ticks
+              << " resends=" << st.resends
+              << " rollbacks=" << st.rollbacks
+              << " max_rb=" << st.max_rollback_depth
+              << " p99_rb=" << st.p99_rollback_depth
+              << " hit=" << std::setprecision(1) << compute_hit_rate_pct(st) << "%"
+              << " hash_ok=" << st.hash_ok
+              << " desync=" << st.desync_count
+              << " final_hash=" << format_hex(final_hash) << "\n";
+    return (st.desync_count == 0) ? 0 : 1;
+}
+
+int run_rollback_gui(LibretroCore& core, const CliOptions& opt) {
+    const auto av = core.av_info();
+    StateRingBuffer ring({.capacity = kHistoryFrames, .state_size = core.serialize_size()});
+    RollbackSession session({
+        .server_ip = opt.server_ip,
+        .server_port = opt.server_port,
+        .room_id = opt.room_id,
+        .client_id = 0,
+        .input_delay = opt.delay_frames,
+        .max_rollback = opt.max_rollback,
+    });
+
+    std::cout << "=== Lesson 04: GGPO Rollback Client ===\n"
+              << "ROM        : " << opt.rom_path << "\n"
+              << "Server     : " << opt.server_ip << ":" << opt.server_port
+              << "  Room=" << opt.room_id
+              << "  InputDelay=" << opt.delay_frames
+              << "  MaxRollback=" << opt.max_rollback << "\n"
+              << "Controls   : WASD/Arrows=D-Pad  J=B  K=A  Tab=Select  Enter=Start  Esc=Quit\n";
+
+    SdlFrontend frontend({
+        .title = "NES [ROLLBACK] Connecting...",
+        .width = av.base_width,
+        .height = av.base_height,
+        .scale = 3,
+        .audio_sample_rate = opt.enable_audio ? av.sample_rate : 0.0,
+        .key_mode = SdlFrontend::KeyMode::kSolo,
+    });
+
+    FramePacer pacer(av.fps);
+    RollbackTitleHud hud;
+
+    uint32_t current_frame = 0;
+    uint32_t last_log_frame = 0;
+    uint64_t last_log_ms = steady_now_ms();
+    uint64_t last_log_rollbacks = 0;
+    bool was_started = false;
+    SdlFrontend::InputFrame input{};
+
+    auto maybe_log_debug = [&](uint64_t now_ms) {
+        if (!opt.debug_log || !was_started || now_ms - last_log_ms < 1000) {
+            return;
+        }
+        const double sec = static_cast<double>(now_ms - last_log_ms) / 1000.0;
+        const auto st = session.stats();
+        const double fps = static_cast<double>(current_frame - last_log_frame) / sec;
+        std::cout << "[debug RB P" << (session.local_slot() + 1) << "] frame=" << current_frame
+                  << " fps=" << std::fixed << std::setprecision(1) << fps
+                  << " rb=" << (st.rollbacks - last_log_rollbacks)
+                  << " hit=" << compute_hit_rate_pct(st) << "%"
+                  << " stalls=" << st.stall_ticks;
+        if (st.last_checked_frame > 0) {
+            if (st.last_check_ok) {
+                std::cout << " hash@" << st.last_checked_frame << "="
+                          << format_hex(st.last_local_hash) << " (OK)";
+            } else {
+                std::cout << " DESYNC@" << st.last_checked_frame
+                          << " local=" << format_hex(st.last_local_hash)
+                          << " remote=" << format_hex(st.last_remote_hash);
+            }
+        }
+        std::cout << "\n";
+        last_log_ms = now_ms;
+        last_log_frame = current_frame;
+        last_log_rollbacks = st.rollbacks;
+    };
+
+    while (frontend.poll_input(input)) {
+        const uint64_t now_ms = steady_now_ms();
+        session.poll_network(now_ms);
+
+        if (!session.is_started()) {
+            hud.update(frontend, session, current_frame);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        if (!was_started) {
+            was_started = true;
+            last_log_ms = now_ms;
+            pacer.reset();
+        }
+
+        // 1) 若刚才收到的真实输入推翻了历史预测，立刻从环形池回溯并静默快进重演
+        perform_pending_rollback(session, ring, core, current_frame);
+
+        // 2) 对已经彻底盖棺定论的 60 倍数帧发送状态哈希做 Desync 检测
+        flush_confirmed_hashes(session, ring, current_frame);
+
+        // 3) 提交本端键盘输入并获取本帧双端按键（未到立刻预测，仅触顶 max_rollback 时短暂等待）
+        session.submit_local_input(current_frame, pack_joypad_mask(input.p1), now_ms);
+        const auto pair = session.try_acquire_frame(current_frame, now_ms);
+        if (!pair) {
+            hud.update(frontend, session, current_frame);
+            maybe_log_debug(now_ms);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            continue;
+        }
+
+        // 4) 存本帧帧首快照 → 推进当前帧 → 仅渲染最新帧与音频
+        save_frame_snapshot(ring, core, current_frame, pair->p1_mask, pair->p2_mask);
+        core.step(pair->p1_mask, pair->p2_mask);
+        const auto frame = core.latest_frame();
+        frontend.present(frame.pixels, frame.width, frame.height);
+        frontend.queue_audio(core.audio_samples());
+        ++current_frame;
+
+        hud.update(frontend, session, current_frame);
+        maybe_log_debug(now_ms);
+        pacer.wait_next_frame({
+            .enabled = frontend.has_audio(),
+            .queued_bytes = frontend.queued_audio_bytes(),
+            .target_bytes = frontend.target_audio_bytes(),
+        });
+    }
+
+    const auto st = session.stats();
+    std::cout << "[rollback] Session ended at frame=" << current_frame
+              << " rollbacks=" << st.rollbacks
+              << " max_rb=" << st.max_rollback_depth
+              << " p99_rb=" << st.p99_rollback_depth
+              << " hit=" << std::fixed << std::setprecision(1) << compute_hit_rate_pct(st) << "%"
+              << " stalls=" << st.stall_ticks
+              << " hash_ok=" << st.hash_ok
+              << " desync=" << st.desync_count << "\n";
+    return 0;
+}
+
 void print_usage() {
     std::cout << "Usage: nes_rollback [options]\n"
               << "  --game <mario|tank|test|path.nes>  Select ROM (default: super_mario.nes)\n"
               << "  --mode <solo|local2p|net>          Play mode (default: solo; auto net if --server set)\n"
+              << "  --sync <rollback|lockstep>         Netplay sync engine (default: rollback)\n"
               << "  --server <ip:port>                 Relay server address (enables netplay)\n"
               << "  --room <id>                        Room ID for netplay (default: 1001)\n"
-              << "  --delay-frames <D>                 Lockstep input delay frames (default: 2)\n"
-              << "  --debug                            Print 1Hz FPS, stalls, and state hash in netplay\n"
+              << "  --delay-frames <D>                 Input delay frames (default: 2)\n"
+              << "  --max-rollback <K>                 Max rollback depth in rollback mode (default: 12)\n"
+              << "  --debug                            Print 1Hz FPS, rollbacks/stalls, and hash in netplay\n"
               << "  --audio                            Enable SDL audio output (muted by default)\n"
               << "  --self-test                        Run offline ring-buffer self-test\n"
               << "  --headless-frames <N>              Run N netplay frames without SDL window\n";
@@ -627,12 +964,21 @@ int main(int argc, char** argv) {
         } else if (arg == "--core" && i + 1 < argc) {
             opt.core_path = argv[++i];
         } else if (arg == "--mode" && i + 1 < argc) {
-            const std::string_view m(argv[++i]);
+            const std::string_view m(argv[i + 1]);
+            ++i;
             if (m == "solo") opt.mode = AppMode::kSolo;
             else if (m == "local2p") opt.mode = AppMode::kLocal2P;
-            else if (m == "net") opt.mode = AppMode::kNetLockstep;
+            else if (m == "net") opt.mode = AppMode::kNetplay;
             else {
                 std::cerr << "Unknown mode: " << m << "\n";
+                return 1;
+            }
+        } else if (arg == "--sync" && i + 1 < argc) {
+            const std::string_view s(argv[++i]);
+            if (s == "rollback") opt.sync = SyncMode::kRollback;
+            else if (s == "lockstep") opt.sync = SyncMode::kLockstep;
+            else {
+                std::cerr << "Unknown sync mode: " << s << " (expected rollback|lockstep)\n";
                 return 1;
             }
         } else if (arg == "--server" && i + 1 < argc) {
@@ -640,11 +986,13 @@ int main(int argc, char** argv) {
                 std::cerr << "Invalid --server format (expected ip:port)\n";
                 return 1;
             }
-            opt.mode = AppMode::kNetLockstep;
+            opt.mode = AppMode::kNetplay;
         } else if (arg == "--room" && i + 1 < argc) {
             opt.room_id = static_cast<uint32_t>(std::stoul(argv[++i]));
         } else if (arg == "--delay-frames" && i + 1 < argc) {
             opt.delay_frames = static_cast<uint32_t>(std::stoul(argv[++i]));
+        } else if (arg == "--max-rollback" && i + 1 < argc) {
+            opt.max_rollback = static_cast<uint32_t>(std::stoul(argv[++i]));
         } else if (arg == "--headless-frames" && i + 1 < argc) {
             opt.headless_frames = static_cast<uint32_t>(std::stoul(argv[++i]));
         } else if (positional == 0) {
@@ -666,11 +1014,13 @@ int main(int argc, char** argv) {
         if (opt.self_test) {
             return run_self_test(core);
         }
-        if (opt.mode == AppMode::kNetLockstep) {
-            if (opt.headless_frames > 0) {
-                return run_netplay_headless(core, opt);
+        if (opt.mode == AppMode::kNetplay) {
+            if (opt.sync == SyncMode::kRollback) {
+                return (opt.headless_frames > 0) ? run_rollback_headless(core, opt)
+                                                 : run_rollback_gui(core, opt);
             }
-            return run_netplay_gui(core, opt);
+            return (opt.headless_frames > 0) ? run_netplay_headless(core, opt)
+                                             : run_netplay_gui(core, opt);
         }
         return run_local_mode(core, opt);
     } catch (const std::exception& ex) {

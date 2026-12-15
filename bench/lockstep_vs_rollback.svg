@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="460" viewBox="0 0 780 460">
+  <rect width="100%" height="100%" fill="#0f172a" rx="10"/>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #e2e8f0; }
+    .title { font-size: 16px; font-weight: 600; }
+    .axis { font-size: 12px; fill: #94a3b8; }
+    .label { font-size: 11px; fill: #cbd5e1; }
+    .grid { stroke: #1e293b; stroke-width: 1; }
+  </style>
+  <text x="390" y="30" text-anchor="middle" class="title">Lockstep (Lesson 03) vs GGPO Rollback (Lesson 04): Effective FPS vs Delay</text>
+  <line x1="70" y1="394.0" x2="744" y2="394.0" class="grid"/>
+  <text x="60" y="398.0" text-anchor="end" class="axis">0</text>
+  <line x1="70" y1="342.0" x2="744" y2="342.0" class="grid"/>
+  <text x="60" y="346.0" text-anchor="end" class="axis">10</text>
+  <line x1="70" y1="290.0" x2="744" y2="290.0" class="grid"/>
+  <text x="60" y="294.0" text-anchor="end" class="axis">20</text>
+  <line x1="70" y1="238.0" x2="744" y2="238.0" class="grid"/>
+  <text x="60" y="242.0" text-anchor="end" class="axis">30</text>
+  <line x1="70" y1="186.0" x2="744" y2="186.0" class="grid"/>
+  <text x="60" y="190.0" text-anchor="end" class="axis">40</text>
+  <line x1="70" y1="134.0" x2="744" y2="134.0" class="grid"/>
+  <text x="60" y="138.0" text-anchor="end" class="axis">50</text>
+  <line x1="70" y1="82.0" x2="744" y2="82.0" class="grid" stroke-dasharray="4 4" stroke="#334155"/>
+  <text x="60" y="86.0" text-anchor="end" class="axis">60</text>
+  <line x1="70.0" y1="56" x2="70.0" y2="394" class="grid"/>
+  <text x="70.0" y="414" text-anchor="middle" class="axis">0ms</text>
+  <line x1="137.4" y1="56" x2="137.4" y2="394" class="grid"/>
+  <text x="137.4" y="414" text-anchor="middle" class="axis">20ms</text>
+  <line x1="204.8" y1="56" x2="204.8" y2="394" class="grid"/>
+  <text x="204.8" y="414" text-anchor="middle" class="axis">40ms</text>
+  <line x1="272.2" y1="56" x2="272.2" y2="394" class="grid"/>
+  <text x="272.2" y="414" text-anchor="middle" class="axis">60ms</text>
+  <line x1="339.6" y1="56" x2="339.6" y2="394" class="grid"/>
+  <text x="339.6" y="414" text-anchor="middle" class="axis">80ms</text>
+  <line x1="407.0" y1="56" x2="407.0" y2="394" class="grid"/>
+  <text x="407.0" y="414" text-anchor="middle" class="axis">100ms</text>
+  <line x1="575.5" y1="56" x2="575.5" y2="394" class="grid"/>
+  <text x="575.5" y="414" text-anchor="middle" class="axis">150ms</text>
+  <line x1="744.0" y1="56" x2="744.0" y2="394" class="grid"/>
+  <text x="744.0" y="414" text-anchor="middle" class="axis">200ms</text>
+  <line x1="70" y1="56" x2="70" y2="394" stroke="#475569" stroke-width="1.5"/>
+  <line x1="70" y1="394" x2="744" y2="394" stroke="#475569" stroke-width="1.5"/>
+  <text x="390" y="444" text-anchor="middle" class="axis">One-Way Network Delay (ms)  [RTT = 2x]</text>
+  <text x="20" y="230" text-anchor="middle" class="axis" transform="rotate(-90 20 230)">Effective FPS</text>
+  <polyline fill="none" stroke="#ef4444" stroke-width="2.2" points="70.0,81.5 137.4,159.5 204.8,272.3 272.2,310.8 339.6,331.1 407.0,343.0 575.5,359.7 744.0,368.5"/>
+  <circle cx="70.0" cy="81.5" r="3.6" fill="#ef4444"/>
+  <circle cx="137.4" cy="159.5" r="3.6" fill="#ef4444"/>
+  <circle cx="204.8" cy="272.3" r="3.6" fill="#ef4444"/>
+  <circle cx="272.2" cy="310.8" r="3.6" fill="#ef4444"/>
+  <circle cx="339.6" cy="331.1" r="3.6" fill="#ef4444"/>
+  <circle cx="407.0" cy="343.0" r="3.6" fill="#ef4444"/>
+  <circle cx="575.5" cy="359.7" r="3.6" fill="#ef4444"/>
+  <circle cx="744.0" cy="368.5" r="3.6" fill="#ef4444"/>
+  <polyline fill="none" stroke="#f59e0b" stroke-width="2.2" points="70.0,81.5 137.4,81.5 204.8,81.5 272.2,144.9 339.6,205.2 407.0,241.6 575.5,291.6 744.0,317.0"/>
+  <circle cx="70.0" cy="81.5" r="3.6" fill="#f59e0b"/>
+  <circle cx="137.4" cy="81.5" r="3.6" fill="#f59e0b"/>
+  <circle cx="204.8" cy="81.5" r="3.6" fill="#f59e0b"/>
+  <circle cx="272.2" cy="144.9" r="3.6" fill="#f59e0b"/>
+  <circle cx="339.6" cy="205.2" r="3.6" fill="#f59e0b"/>
+  <circle cx="407.0" cy="241.6" r="3.6" fill="#f59e0b"/>
+  <circle cx="575.5" cy="291.6" r="3.6" fill="#f59e0b"/>
+  <circle cx="744.0" cy="317.0" r="3.6" fill="#f59e0b"/>
+  <polyline fill="none" stroke="#3b82f6" stroke-width="2.2" points="70.0,81.5 137.4,81.5 204.8,81.5 272.2,81.5 339.6,82.0 407.0,140.2 575.5,223.4 744.0,265.6"/>
+  <circle cx="70.0" cy="81.5" r="3.6" fill="#3b82f6"/>
+  <circle cx="137.4" cy="81.5" r="3.6" fill="#3b82f6"/>
+  <circle cx="204.8" cy="81.5" r="3.6" fill="#3b82f6"/>
+  <circle cx="272.2" cy="81.5" r="3.6" fill="#3b82f6"/>
+  <circle cx="339.6" cy="82.0" r="3.6" fill="#3b82f6"/>
+  <circle cx="407.0" cy="140.2" r="3.6" fill="#3b82f6"/>
+  <circle cx="575.5" cy="223.4" r="3.6" fill="#3b82f6"/>
+  <circle cx="744.0" cy="265.6" r="3.6" fill="#3b82f6"/>
+  <polyline fill="none" stroke="#10b981" stroke-width="3.5" points="70.0,81.5 137.4,81.5 204.8,81.5 272.2,81.5 339.6,81.5 407.0,81.5 575.5,81.5 744.0,81.5"/>
+  <circle cx="70.0" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="137.4" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="204.8" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="272.2" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="339.6" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="407.0" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="575.5" cy="81.5" r="4.8" fill="#10b981"/>
+  <circle cx="744.0" cy="81.5" r="4.8" fill="#10b981"/>
+  <rect x="78" y="288" width="222" height="94" rx="6" fill="#1e293b" fill-opacity="0.92" stroke="#334155"/>
+  <line x1="88" y1="302" x2="108" y2="302" stroke="#ef4444" stroke-width="2.4"/>
+  <circle cx="98" cy="302" r="3.5" fill="#ef4444"/>
+  <text x="116" y="306" class="label">Lockstep D=0 (0ms lag)</text>
+  <line x1="88" y1="323" x2="108" y2="323" stroke="#f59e0b" stroke-width="2.4"/>
+  <circle cx="98" cy="323" r="3.5" fill="#f59e0b"/>
+  <text x="116" y="327" class="label">Lockstep D=2 (33ms lag)</text>
+  <line x1="88" y1="344" x2="108" y2="344" stroke="#3b82f6" stroke-width="2.4"/>
+  <circle cx="98" cy="344" r="3.5" fill="#3b82f6"/>
+  <text x="116" y="348" class="label">Lockstep D=4 (67ms lag)</text>
+  <line x1="88" y1="365" x2="108" y2="365" stroke="#10b981" stroke-width="3.5"/>
+  <circle cx="98" cy="365" r="3.5" fill="#10b981"/>
+  <text x="116" y="369" class="label">GGPO Rollback D=2 (33ms)</text>
+</svg>

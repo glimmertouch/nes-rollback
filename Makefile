@@ -16,7 +16,8 @@ CLIENT_SRCS := src/main.cpp \
                src/sdl_frontend.cpp \
                src/state_ring_buffer.cpp \
                src/udp_transport.cpp \
-               src/lockstep_session.cpp
+               src/lockstep_session.cpp \
+               src/rollback_session.cpp
 SERVER_SRCS := src/relay_server.cpp
 HDRS        := $(wildcard src/*.hpp)
 
@@ -24,7 +25,7 @@ BUILD_DIR   := build
 CLIENT_BIN  := $(BUILD_DIR)/nes_rollback
 SERVER_BIN  := $(BUILD_DIR)/relay_server
 
-.PHONY: all clean compile_commands run run-server test test-net
+.PHONY: all clean compile_commands run run-server test test-net bench
 
 all: $(CLIENT_BIN) $(SERVER_BIN) compile_commands
 
@@ -53,6 +54,9 @@ test: $(CLIENT_BIN)
 # 自动化对比实验：同一局 90 坦克（240 帧），测 0ms 无丢包 vs 40ms/5% 丢包下 D=0 与 D=4 的锁步表现
 test-net: $(CLIENT_BIN) $(SERVER_BIN)
 	python3 scripts/test_lockstep.py
+
+bench: $(CLIENT_BIN) $(SERVER_BIN)
+	python3 scripts/bench_compare.py
 
 clean:
 	rm -rf $(BUILD_DIR)
